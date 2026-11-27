@@ -22,14 +22,36 @@ import shutil
 import os
 
 from src.database.database_manager import DatabaseManager
+from src.database.planning_repository import PlanningRepository
 from src.utils.astronomical_calculations import AstronomicalCalculator
 from src.utils.image_service import ImageService
+
+COL_LIKE = 0
+COL_PLAN = 1
+COL_OBJECT = 2
+COL_NICK = 3
+COL_TYPE = 4
+COL_SUBTYPE = 5
+COL_CONSTELLATION = 6
+COL_RA = 7
+COL_DEC = 8
+COL_SIZE = 9
+COL_MAGNITUDE = 10
+COL_RATING = 11
+COL_TRANSIT = 12
+COL_ALTITUDE = 13
+COL_ALT_1H = 14
+COL_ALT_2H = 15
+COL_ALT_3H = 16
+COL_MOON_SEP = 17
+COL_MOON_INDEX = 18
 
 
 class PySide6TargetSelectionGUI(QWidget):
     """Modern target selection interface with QTableWidget."""
     
     object_selected = Signal(dict)  # Signal emitted when object is selected
+    add_to_project_requested = Signal()
     
     def __init__(self, parent, db_manager: DatabaseManager, observatory: Dict, observation_datetime: datetime = None):
         super().__init__(parent)
@@ -39,6 +61,12 @@ class PySide6TargetSelectionGUI(QWidget):
         self.observation_datetime = observation_datetime if observation_datetime else datetime.utcnow()
         self.logger = logging.getLogger(__name__)
         self.astro_calc = AstronomicalCalculator()
+
+        # Planning state (session candidates)
+        self.planning_repo = PlanningRepository(db_manager.db_path)
+        self.session_candidates = set()
+        self._updating_table = False
+
         
         # Data storage
         self.all_objects = []
@@ -80,7 +108,22 @@ class PySide6TargetSelectionGUI(QWidget):
         clear_search_btn.setMaximumWidth(80)
         clear_search_btn.clicked.connect(self.clear_search)
         search_layout.addWidget(clear_search_btn)
-        
+
+        self.marked_label = QLabel("")
+        self.marked_label.setStyleSheet("color: #FFD166; font-weight: bold;")
+        search_layout.addWidget(self.marked_label)
+
+        add_to_project_btn = QPushButton("➕ Add marked to project")
+        add_to_project_btn.clicked.connect(
+            lambda: self.add_to_project_requested.emit()
+        )
+        search_layout.addWidget(add_to_project_btn)
+
+        clear_marks_btn = QPushButton("Clear marks")
+        clear_marks_btn.setMaximumWidth(100)
+        clear_marks_btn.clicked.connect(self._clear_all_candidates)
+        search_layout.addWidget(clear_marks_btn)
+
         # Add spacer to push everything to the left
         search_layout.addStretch()
         
@@ -103,7 +146,7 @@ class PySide6TargetSelectionGUI(QWidget):
         """Configure table widget."""
         # Columns
         columns = [
-            "❤️", "Object", "Nick", "Type", "Subtype", "Constellation",
+            "❤️", "Plan", "Object", "Nick", "Type", "Subtype", "Constellation",
             "RA", "Dec", "Size", "Magnitude", "Rating",
             "Transit", "Altitude", "Alt +1h", "Alt +2h", "Alt +3h",
             "Moon Sep.", "Moon Idx"
@@ -122,16 +165,17 @@ class PySide6TargetSelectionGUI(QWidget):
         # Header styling
         header = self.table.horizontalHeader()
         header.setStretchLastSection(False)  # Don't stretch last column, leave space on right
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)  # Nick auto-sizes to content
+        header.setSectionResizeMode(COL_NICK, QHeaderView.ResizeToContents)  # Nick auto-sizes to content
         
         # Set specific column widths
-        self.table.setColumnWidth(0, 50)   # Like column - wide enough for heart emoji
-        self.table.setColumnWidth(1, 120)  # Object column - narrow for short IDs
-        self.table.setColumnWidth(10, 120)  # Rating column - wide enough for 5 stars (⭐⭐⭐⭐⭐)
-        self.table.setColumnWidth(14, 80)  # Alt +2h column - fixed width
-        self.table.setColumnWidth(15, 80)  # Alt +3h column - same width as Alt +2h
-        self.table.setColumnWidth(16, 90)  # Moon Sep. column
-        self.table.setColumnWidth(17, 80)  # Moon Idx column
+        self.table.setColumnWidth(COL_LIKE, 50)   # Like column - wide enough for heart emoji
+        self.table.setColumnWidth(COL_PLAN, 55)   # Session candidate checkbox
+        self.table.setColumnWidth(COL_OBJECT, 120)  # Object column - narrow for short IDs
+        self.table.setColumnWidth(COL_RATING, 120)  # Rating column - wide enough for 5 stars (⭐⭐⭐⭐⭐)
+        self.table.setColumnWidth(COL_ALT_2H, 80)  # Alt +2h column - fixed width
+        self.table.setColumnWidth(COL_ALT_3H, 80)  # Alt +3h column - same width as Alt +2h
+        self.table.setColumnWidth(COL_MOON_SEP, 90)  # Moon Sep. column
+        self.table.setColumnWidth(COL_MOON_INDEX, 80)  # Moon Idx column
         
         # Context menu
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -139,6 +183,9 @@ class PySide6TargetSelectionGUI(QWidget):
         
         # Double-click to view details
         self.table.doubleClicked.connect(self.on_row_double_clicked)
+
+        # Session-candidate checkbox persistence
+        self.table.itemChanged.connect(self.on_table_item_changed)
         
         # Disable hover image preview for better scrolling performance
         # Images will only load on double-click
@@ -223,6 +270,14 @@ class PySide6TargetSelectionGUI(QWidget):
             
             df = pd.read_sql_query(query, self.db_manager.get_connection())
             self.all_objects = df.to_dict('records')
+
+            try:
+                self.planning_repo.ensure_schema()
+                self.session_candidates = self.planning_repo.get_session_candidates()
+            except Exception as exc:
+                self.logger.warning("Could not load session candidates: %s", exc)
+                self.session_candidates = set()
+            self._update_marked_label()
             
             # Apply default size filter from stored settings for performance
             self.filtered_objects = self._apply_default_size_filter(self.all_objects.copy())
@@ -277,46 +332,59 @@ class PySide6TargetSelectionGUI(QWidget):
         self.logger.info(f"Updating table display with observation datetime: {obs_time_str}")
         
         self.table.setSortingEnabled(False)  # Disable while updating
+        self._updating_table = True
         self.table.setRowCount(0)
-        
+
         for obj in self.filtered_objects[:1000]:  # Limit to 1000 for performance
             row = self.table.rowCount()
             self.table.insertRow(row)
-            
+
             # Get liked status from database
             object_name = obj.get('object_name', '')
             is_liked = self.db_manager.get_liked_status(object_name)
-            
-            # Populate columns (shifted by 1 due to new Like column)
-            self.set_table_item(row, 0, '❤️' if is_liked else '')  # Like indicator
-            self.set_table_item(row, 1, obj.get('object_name', ''))
-            self.set_table_item(row, 2, obj.get('nick', ''))
-            self.set_table_item(row, 3, obj.get('object_type', ''))
-            self.set_table_item(row, 4, obj.get('subtype', ''))
-            self.set_table_item(row, 5, obj.get('constellation', ''))
-            self.set_table_item(row, 6, self.format_ra(obj.get('ra_degrees')))
-            self.set_table_item(row, 7, self.format_dec(obj.get('dec_degrees')))
-            self.set_table_item(row, 8, self.format_size(obj.get('size_arcmin')))
-            self.set_table_item(row, 9, obj.get('magnitude', ''))
-            self.set_table_item(row, 10, self.format_rating(obj.get('rating')))
-            
+
+            self.set_table_item(row, COL_LIKE, '❤️' if is_liked else '')
+
+            plan_item = QTableWidgetItem("")
+            plan_item.setFlags(
+                Qt.ItemIsUserCheckable | Qt.ItemIsSelectable | Qt.ItemIsEnabled
+            )
+            plan_item.setCheckState(
+                Qt.Checked if object_name in self.session_candidates else Qt.Unchecked
+            )
+            plan_item.setData(Qt.UserRole, object_name)
+            plan_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, COL_PLAN, plan_item)
+
+            self.set_table_item(row, COL_OBJECT, object_name)
+            self.set_table_item(row, COL_NICK, obj.get('nick', ''))
+            self.set_table_item(row, COL_TYPE, obj.get('object_type', ''))
+            self.set_table_item(row, COL_SUBTYPE, obj.get('subtype', ''))
+            self.set_table_item(row, COL_CONSTELLATION, obj.get('constellation', ''))
+            self.set_table_item(row, COL_RA, self.format_ra(obj.get('ra_degrees')))
+            self.set_table_item(row, COL_DEC, self.format_dec(obj.get('dec_degrees')))
+            self.set_table_item(row, COL_SIZE, self.format_size(obj.get('size_arcmin')))
+            self.set_table_item(row, COL_MAGNITUDE, obj.get('magnitude', ''))
+            self.set_table_item(row, COL_RATING, self.format_rating(obj.get('rating')))
+
             # Calculate transit time, altitude (including +1h, +2h, +3h), moon separation and index
             transit_time, altitude, altitude_1h, altitude_2h, altitude_3h, moon_sep, moon_idx = self.calculate_astronomical_data(obj)
-            self.set_table_item(row, 11, transit_time)
-            self.set_table_item(row, 12, altitude)
-            self.set_table_item(row, 13, altitude_1h)
-            self.set_table_item(row, 14, altitude_2h)
-            self.set_table_item(row, 15, altitude_3h)
-            self.set_table_item(row, 16, moon_sep)
-            
+            self.set_table_item(row, COL_TRANSIT, transit_time)
+            self.set_table_item(row, COL_ALTITUDE, altitude)
+            self.set_table_item(row, COL_ALT_1H, altitude_1h)
+            self.set_table_item(row, COL_ALT_2H, altitude_2h)
+            self.set_table_item(row, COL_ALT_3H, altitude_3h)
+            self.set_table_item(row, COL_MOON_SEP, moon_sep)
+
             # Moon Index with color coding
-            self.set_moon_index_item(row, 17, moon_idx)
-            
-            # Store object data in Object column (now column 1)
-            item = self.table.item(row, 1)
+            self.set_moon_index_item(row, COL_MOON_INDEX, moon_idx)
+
+            # Store object data in Object column
+            item = self.table.item(row, COL_OBJECT)
             if item:
                 item.setData(Qt.UserRole, obj)
-                
+
+        self._updating_table = False
         self.table.setSortingEnabled(True)
         
         # Update count with observation time indicator
@@ -325,6 +393,79 @@ class PySide6TargetSelectionGUI(QWidget):
         obs_time_str = self.observation_datetime.strftime('%H:%M')
         self.count_label.setText(f"📊 Showing {shown} of {total} objects | ⏰ Obs. Time: {obs_time_str}")
         
+    def on_table_item_changed(self, item):
+        """Persist the session-candidate checkbox."""
+        if self._updating_table or item.column() != COL_PLAN:
+            return
+        object_name = item.data(Qt.UserRole)
+        if not object_name:
+            return
+        candidate = item.checkState() == Qt.Checked
+        try:
+            self.planning_repo.set_session_candidate(object_name, candidate)
+            if candidate:
+                self.session_candidates.add(object_name)
+            else:
+                self.session_candidates.discard(object_name)
+            self._update_marked_label()
+        except Exception as exc:
+            self.logger.error("Could not save session candidate: %s", exc)
+            QMessageBox.warning(self, "Session candidate", str(exc))
+
+    def _update_marked_label(self):
+        count = len(self.session_candidates)
+        self.marked_label.setText(f"Marked: {count}")
+
+    def _toggle_selected_candidate(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        item = self.table.item(row, COL_OBJECT)
+        if item is None:
+            return
+        obj = item.data(Qt.UserRole)
+        if not obj:
+            return
+        name = obj.get("object_name", "")
+        self._mark_objects([obj], name not in self.session_candidates)
+
+    def _mark_objects(self, objects, candidate: bool):
+        changed = 0
+        for obj in objects:
+            name = obj.get("object_name", "")
+            if not name:
+                continue
+            try:
+                self.planning_repo.set_session_candidate(name, candidate)
+            except Exception as exc:
+                self.logger.error("Could not mark %s: %s", name, exc)
+                continue
+            if candidate:
+                self.session_candidates.add(name)
+            else:
+                self.session_candidates.discard(name)
+            changed += 1
+        if changed:
+            self._update_marked_label()
+            self.update_table_display()
+
+    def _clear_all_candidates(self):
+        if self.session_candidates:
+            answer = QMessageBox.question(
+                self,
+                "Clear session marks",
+                f"Remove all {len(self.session_candidates)} session marks?",
+            )
+            if answer != QMessageBox.Yes:
+                return
+        try:
+            self.planning_repo.clear_session_candidates()
+            self.session_candidates.clear()
+            self._update_marked_label()
+            self.update_table_display()
+        except Exception as exc:
+            self.logger.error("Could not clear session marks: %s", exc)
+
     def set_table_item(self, row, col, text, alignment=None):
         """Set table item with proper formatting.
         
@@ -340,7 +481,7 @@ class PySide6TargetSelectionGUI(QWidget):
         # Left-aligned: Object (1), Nick (2), Rating (10)
         # Center-aligned: All others
         if alignment is None:
-            if col in [1, 2, 10]:  # Object, Nick, Rating
+            if col in [COL_OBJECT, COL_NICK, COL_RATING]:
                 alignment = Qt.AlignLeft | Qt.AlignVCenter
             else:  # All other columns centered
                 alignment = Qt.AlignCenter | Qt.AlignVCenter
@@ -646,7 +787,7 @@ class PySide6TargetSelectionGUI(QWidget):
     def on_cell_hover(self, row, column):
         """Handle cell hover for image preview."""
         if row >= 0 and row < self.table.rowCount():
-            item = self.table.item(row, 1)  # Object name is now in column 1
+            item = self.table.item(row, COL_OBJECT)  # Object name column
             if item:
                 obj_data = item.data(Qt.UserRole)
                 if obj_data:
@@ -858,7 +999,7 @@ class PySide6TargetSelectionGUI(QWidget):
         """Handle row double-click - show detail dialog with DSS image."""
         current_row = self.table.currentRow()
         if current_row >= 0:
-            item = self.table.item(current_row, 1)  # Object name is now in column 1
+            item = self.table.item(current_row, COL_OBJECT)  # Object name column
             if item:
                 obj_data = item.data(Qt.UserRole)
                 if obj_data:
@@ -1336,7 +1477,23 @@ StelMovementMgr.zoomTo(45, 1);
         view_action = QAction("📋 View Details", self)
         view_action.triggered.connect(self.on_row_double_clicked)
         menu.addAction(view_action)
-        
+
+        menu.addSeparator()
+
+        toggle_action = QAction("☑ Toggle session candidate", self)
+        toggle_action.triggered.connect(self._toggle_selected_candidate)
+        menu.addAction(toggle_action)
+
+        mark_shown_action = QAction("☑ Mark all shown as candidates", self)
+        mark_shown_action.triggered.connect(
+            lambda: self._mark_objects(self.filtered_objects, True)
+        )
+        menu.addAction(mark_shown_action)
+
+        clear_marks_action = QAction("☐ Clear all session marks", self)
+        clear_marks_action.triggered.connect(self._clear_all_candidates)
+        menu.addAction(clear_marks_action)
+
         menu.addSeparator()
         
         export_action = QAction("💾 Export to CSV", self)

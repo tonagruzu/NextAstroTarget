@@ -10,9 +10,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Planned
 - Observatory location management
 - Weather integration and cloud cover data
-- Imaging session planning and scheduling
 - Equipment compatibility checking
 - Web-based interface
+
+## [2.2.5] - 2026-11-27
+
+### Changed
+- Project targets now have separate **Ha/OIII (h)**, **SII/OIII (h)** and **UV/IR (min)** columns
+  instead of packing the split into one "NB proportion" cell.
+- Night forecast has separate **Ha/OIII**, **SII/OIII** and **UV/IR** time columns. Time is
+  allocated in 10-frame rotations; a filter leaves the rotation when its required frames are
+  collected and the remaining cycles go to the others. Unallocated time is reported.
+
+## [2.2.4] - 2026-11-27
+
+### Fixed
+- The Katalog workbook keeps `Proporcja NB` and `Udział Ha/OIII` as formulas with no cached
+  values. The importer now evaluates the ratio text and computes Ha/SII hours from the total NB
+  integration, so SII-heavy targets get the intended larger share instead of 50/50.
+- Formula rows such as the workbook summary are no longer imported as bogus targets.
+- Added **Apply profile budgets** to refresh an existing project target's phases from the current
+  workbook/derived proportion without removing and re-adding it.
+
+## [2.2.3] - 2026-11-27
+
+### Added
+- Galaxies added to a project automatically receive an RGB/UV-IR derived strategy and budget.
+- Large-region fallback: an object without a workbook row (e.g. Cygnus Loop) takes the nearest
+  same-family component's workbook profile, marked as `region NGC …`.
+- "Expand to components" action replaces a large region with its workbook-profiled components
+  (Cygnus Loop → NGC 6960 / NGC 6992 / NGC 6995).
+
+## [2.2.2] - 2026-11-27
+
+### Changed
+- `Edit budgets` is now a clear table with Integration (hours), Frame length (s) and a live Frames
+  column, an explanatory header and a live total (narrowband vs RGB).
+- Night forecast no longer stretches the filter column. "Phase" is renamed to "Filter"; the freed
+  width is used by a **Selected target strategy** panel showing filters, split, RGB, HDR, source
+  and rationale for the selected row.
+
+## [2.2.1] - 2026-11-27
+
+### Fixed
+- `Edit budgets` crashed because `QFormLayout` was no longer imported after the project form
+  was converted to a grid layout.
+
+## [2.2.0] - 2026-11-27
+
+### Added
+- Derived imaging strategies for targets without a workbook profile, using catalogue type, size,
+  visual magnitude, surface brightness, rating and the configured Bortle/equipment assumptions.
+- Galaxy fallback: broadband UV/IR-only strategy with an RGB star budget, no invented narrowband
+  phases.
+- "Derive strategies" and "Apply derived budgets" actions on the Projects screen.
+- Source badge (`workbook`, `derived nn%`, `none`) and confidence/explanation in target details.
+- Worksheet records whether each target's strategy is workbook or derived.
+
+### Changed
+- Dark nebulae are treated as Ha/OIII plus SII/OIII candidates when an emission background is
+  likely, matching the curated Horsehead row.
+- Derived strategies are stored separately and never overwrite workbook profiles.
+
+## [2.1.3] - 2026-11-27
+
+### Changed
+- "Slot duration" is now labelled **Minimum window** and is used as the minimum continuous
+  horizon-derived window a target must offer to be included.
+- Night forecast Start/End now show the actual horizon-gated window of opportunity; targets may
+  overlap because they are opportunities, not fixed slots.
+- Forecast table reports window duration in hours instead of a fixed minute count.
+
+## [2.1.2] - 2026-11-27
+
+### Added
+- Project target table shows recommended filters, NB proportion, RGB star phase, HDR guidance
+  (mandatory HDR highlighted) and a wide description/strategy column.
+- Import stores the workbook's HDR guidance and proportion columns for future refined data.
+- Worksheet includes RGB (stars), HDR and frame lengths per target.
+
+### Changed
+- Project target column widths are fixed per content type; the description column takes the
+  remaining width instead of one short column consuming most of the panel.
+
+## [2.1.1] - 2026-11-27
+
+### Changed
+- Projects screen uses the full window, hiding the target controls while planning.
+- Compact two-column project form; no whole-page scrolling.
+- Project target table shows recommended filters, Ha/SII split, UV/IR phase and budget.
+- Forecast table gives its width to the target/phase columns instead of one stretched column.
+- "Add marked to project" from the target page and a "Marked: N" counter with quick clear.
+
+### Fixed
+- Adding targets with workbook strategies failed because a phase mapping was iterated as strings.
+
+## [2.1.0] - 2026-11-27
+
+### Added
+- Scheduling projects covering a period (e.g. one month) with target lists and per-filter
+  exposure budgets, stored in SQLite and preserved across catalogue re-imports.
+- Obstruction-aware horizon parsing and visibility windows using `Matarnia_Horizon.hrz`.
+- Strategy workbook import (filter recommendation, frame length, integration budget).
+- Night forecast with a dark window, horizon and moon constraints, and unscheduled reasons.
+- Target Scheduler hand-off worksheet with TS-formatted RA/Dec, exposure plans and clipboard/CSV export.
+- "Plan" marker in the target list with bulk marking actions.
+- Scheduling Projects screen with project CRUD, target budgets and forecast.
+
+### Fixed
+- Azimuth from `calculate_altitude_azimuth` was 180° off, which would have applied the horizon to
+  the wrong direction.
+- Visibility boundary refinement could start intervals minutes early.
 
 ## [2.0.3] - 2026-11-20
 

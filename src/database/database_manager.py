@@ -111,7 +111,15 @@ class DatabaseManager:
             
             # Extract object images and Astrobin links (best-effort, non-fatal)
             self.populate_object_media()
-            
+
+            # Planning state lives in separate tables, so create/keep them here.
+            try:
+                from src.database.planning_repository import PlanningRepository
+
+                PlanningRepository(self.db_path).ensure_schema()
+            except Exception as exc:
+                self.logger.error("Failed to prepare planning tables: %s", exc)
+
             return True
             
         except Exception as e:

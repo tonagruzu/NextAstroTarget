@@ -58,6 +58,20 @@ class NextAstroTargetApp:
             
             # Initialize database manager
             self.db_manager = DatabaseManager()
+
+            # Create planning tables only when a catalogue already exists. Creating
+            # them in a missing database would make it look initialized.
+            try:
+                from pathlib import Path
+                from src.database.planning_repository import PlanningRepository
+
+                if (
+                    Path(self.db_manager.db_path).exists()
+                    and self.db_manager.database_exists()
+                ):
+                    PlanningRepository(self.db_manager.db_path).ensure_schema()
+            except Exception as exc:
+                self.logger.warning("Could not prepare planning tables: %s", exc)
             
             # Initialize Qt Application
             self.app = QApplication(sys.argv)

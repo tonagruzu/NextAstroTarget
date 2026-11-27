@@ -23,9 +23,12 @@ import os
 from src.database.database_manager import DatabaseManager
 from src.paths import bundle_root
 from src.gui.pyside6_target_selection import PySide6TargetSelectionGUI
+from src.gui.pyside6_session_planner import SessionPlannerScreen
 from src.gui.pyside6_weather_widget import PySide6WeatherWidget
 from src.utils.astronomical_calculations import AstronomicalCalculator
 from src.utils.location_service import LocationService
+from src.horizon.horizon_loader import load_configured_horizon
+from src.planning.settings import PlanningSettings
 
 
 class MoonPhaseWidget(QWidget):
@@ -235,13 +238,34 @@ class ModernMainWindow(QMainWindow):
         
         # Load settings
         self.load_observatory_config()
-        
+
+        # Planning settings and local obstruction horizon
+        self.planning_settings = PlanningSettings.load(
+            get_setting=self.db_manager.get_setting
+        )
+        horizon_result = load_configured_horizon(self.planning_settings)
+        self.horizon_profile = horizon_result.profile
+        self.horizon_path = horizon_result.path
+        self.horizon_warning = horizon_result.warning
+        if self.horizon_warning:
+            self.logger.warning(self.horizon_warning)
+
         # Initialize observation datetime to current time
         self.observation_datetime = datetime.now()
-        
+
         # Setup modern UI
         self.setup_modern_ui()
         self.apply_modern_stylesheet()
+
+        # Surface a horizon problem without blocking startup
+        if self.horizon_warning:
+            self.status_bar.showMessage(self.horizon_warning, 20000)
+            QTimer.singleShot(
+                0,
+                lambda: QMessageBox.warning(
+                    self, "Obstruction horizon", self.horizon_warning
+                ),
+            )
         
         # Load persistent filter settings after UI is set up
         self.load_persistent_settings()
@@ -278,10 +302,12 @@ class ModernMainWindow(QMainWindow):
         
         # Create main splitter (vertical)
         main_splitter = QSplitter(Qt.Vertical)
+        self.main_splitter = main_splitter
         main_layout.addWidget(main_splitter)
         
         # Top section: Controls and info
         top_widget = QWidget()
+        self.top_widget = top_widget
         top_layout = QVBoxLayout(top_widget)
         top_layout.setContentsMargins(8, 5, 8, 5)
         top_layout.setSpacing(5)
@@ -362,6 +388,7 @@ class ModernMainWindow(QMainWindow):
         header_layout.addWidget(title_label, stretch=1)  # stretch=1 makes it take available space
         
         # Quick action buttons
+        self.projects_btn = QPushButton("📅 Projects")
         self.settings_btn = QPushButton("⚙️ Settings")
         self.help_btn = QPushButton("❓ Help")
         self.exit_btn = QPushButton("🚪 Exit")
@@ -386,12 +413,13 @@ class ModernMainWindow(QMainWindow):
             }
         """)
         
-        for btn in [self.settings_btn, self.help_btn, self.exit_btn]:
+        for btn in [self.projects_btn, self.settings_btn, self.help_btn, self.exit_btn]:
             btn.setFixedHeight(30)
             btn.setMinimumWidth(110)
             header_layout.addWidget(btn)
         
         # Connect buttons
+        self.projects_btn.clicked.connect(self.show_session_planner_screen)
         self.settings_btn.clicked.connect(self.show_settings_dialog)
         self.help_btn.clicked.connect(self.show_help_dialog)
         self.exit_btn.clicked.connect(self.close)
@@ -1055,6 +1083,8 @@ class ModernMainWindow(QMainWindow):
             
     def show_target_selection_screen(self):
         """Show modern target selection screen."""
+        self.top_widget.show()
+        self.main_splitter.setSizes([250, 750])
         if self.current_screen:
             # Clear existing screen
             layout = self.object_data_container.layout()
@@ -1077,6 +1107,9 @@ class ModernMainWindow(QMainWindow):
                 self.observatory,
                 self.observation_datetime  # Pass observation datetime for altitude calculations
             )
+            target_gui.add_to_project_requested.connect(
+                self.add_marked_targets_to_project
+            )
             layout.addWidget(target_gui)
             self.current_screen = target_gui
             self.status_bar.showMessage("Target Selection - Use filters to refine results")
@@ -1085,6 +1118,53 @@ class ModernMainWindow(QMainWindow):
             error_label = QLabel(f"Error loading target selection: {str(e)}")
             layout.addWidget(error_label)
             
+    @Slot()
+    def add_marked_targets_to_project(self):
+        """Switch to Projects and add the currently marked targets."""
+        self.show_session_planner_screen()
+        planner = self.current_screen
+        if planner is not None and hasattr(planner, "add_marked_targets"):
+            planner.add_marked_targets(force_prompt=True)
+
+    @Slot()
+    def show_session_planner_screen(self):
+        """Show the scheduling projects screen using the full window."""
+        # The target page's timing/location, sun/moon, filters and weather panels
+        # are not relevant while planning a project; hide them to give the
+        # project panels the whole window. The project screen has its own back
+        # action.
+        self.top_widget.hide()
+        self.main_splitter.setSizes([0, 10000])
+
+        layout = self.object_data_container.layout()
+        if layout is None:
+            layout = QVBoxLayout(self.object_data_container)
+        while layout.count():
+            child = layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        try:
+            planner = SessionPlannerScreen(
+                self.object_data_container,
+                self.db_manager,
+                self.observatory,
+                self.observation_datetime,
+                self.horizon_profile,
+                self.planning_settings,
+            )
+            planner.back_requested.connect(self.show_target_selection_screen)
+            layout.addWidget(planner)
+            self.current_screen = planner
+            self.status_bar.showMessage(
+                "Scheduling Projects - create a monthly project and add marked targets"
+            )
+        except Exception as exc:
+            self.logger.error("Failed to create scheduling projects screen: %s", exc)
+            error_label = QLabel(f"Error loading projects: {exc}")
+            error_label.setWordWrap(True)
+            layout.addWidget(error_label)
+
     @Slot()
     def update_astronomical_data(self):
         """Update sun and moon data displays."""
@@ -1879,6 +1959,29 @@ class ModernMainWindow(QMainWindow):
                 </div>
             </div>
             
+            <div class="section">
+                <h2><span class="emoji">📅</span> Scheduling Projects</h2>
+                <p>Group targets into a project that covers a period, for example one month, so the
+                same list is ready on every clear night.</p>
+                <ul>
+                    <li><strong>Plan checkbox:</strong> In the target list, tick "Plan" to mark a target as a session candidate.</li>
+                    <li><strong>Projects button:</strong> Opens the Scheduling Projects screen.</li>
+                    <li><strong>New project:</strong> Set a name, start/end dates, priority, slot duration, twilight, minimum altitude and moon limit, then Save.</li>
+                    <li><strong>Add marked targets:</strong> Copies the ticked targets into the project with budgets taken from the imported strategy workbook.</li>
+                    <li><strong>Edit budgets:</strong> Adjust the Ha/OIII, SII/OIII and UV/IR hours and frame lengths per target.</li>
+                    <li><strong>Derive strategies:</strong> Fills a starting strategy for targets without workbook data, using type, size, surface brightness and your Bortle/equipment settings. Galaxies get RGB-only; workbook targets are never overwritten.</li>
+                    <li><strong>Apply derived budgets:</strong> Copies a derived strategy's phase budgets into the project target.</li>
+                    <li><strong>Apply profile budgets:</strong> Re-fills a target's phase budgets from its current workbook or derived profile, useful after the strategy changes proportion.</li>
+                    <li><strong>Expand to components:</strong> For a large region such as the Cygnus Loop, replaces it with the workbook-profiled components (NGC 6960 / NGC 6992 / NGC 6995).</li>
+                    <li><strong>Source column:</strong> Shows whether values come from the workbook or a derived strategy, with its confidence.</li>
+                    <li><strong>Forecast:</strong> Choose a night inside the project period to see visibility-aware slots in local time, with a separate booked time for Ha/OIII, SII/OIII and UV/IR (10-frame rotation), plus any target that cannot be scheduled and why.</li>
+                    <li><strong>Target Scheduler worksheet:</strong> Shows the project values, target coordinates and exposure plans to type into the NINA Target Scheduler plugin. Use Copy or Export CSV.</li>
+                </ul>
+                <div class="tip">
+                    <strong>💡 Tip:</strong> A night forecast is only a forecast. Target Scheduler decides the actual order at runtime.
+                </div>
+            </div>
+
             <div class="section">
                 <h2><span class="emoji">🌙</span> Astronomical Data Display</h2>
                 

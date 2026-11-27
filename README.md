@@ -22,6 +22,8 @@
 ### Core Features
 - **🗄️ Database Management**: 3000+ deep-sky objects from comprehensive catalogs
 - **🎯 Smart Filtering**: Filter by type, rating, size, transit time, and constellation
+- **📅 Scheduling Projects**: Monthly target collections with per-filter budgets, obstruction-aware night forecasts and a Target Scheduler hand-off worksheet
+- **🧠 Derived strategies**: Starting filter/budget recommendations for targets outside the workbook, including an RGB-only galaxy fallback
 - **� Object Details**: Detailed information with sky survey preview images
 - **🌍 Location Aware**: Configurable observatory location with timezone support
 - **📝 Comprehensive Logging**: Detailed application logs for troubleshooting
@@ -160,6 +162,34 @@
 - Place additional Excel files in the application directory
 - Modify `config/config.ini` to specify alternate data sources
 - Restart application to reload configuration
+
+### Obstruction Horizon
+
+The planner can account for the local landscape instead of assuming a flat horizon.
+
+- Place a `.hrz` file beside the application (the repository ships `Matarnia_Horizon.hrz`).
+- The file has an optional `#` comment header followed by one `azimuth elevation` pair per
+  line, in degrees. Azimuth is 0° at north and increases eastward; elevation is the obstruction
+  height above the true horizon.
+- Point the application at it in `config/config.ini`:
+
+  ```ini
+  [Planning]
+  horizon_file = Matarnia_Horizon.hrz
+  ```
+
+- A relative path is resolved against the application directory. If the file is missing or cannot
+  be parsed, the application shows a warning and uses a flat 0° horizon for that run.
+
+Example:
+
+```
+#Az El
+0 7
+90 41
+180 8
+270 5
+```
 
 ### Network Configuration
 - Application may access external APIs for additional data
@@ -320,7 +350,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 **Made with ❤️ for the astronomy community**
 
 ## Version Information
-- **Version**: 1.0.0
-- **Release Date**: November 2025
+- **Version**: 2.2.5
+- **Release Date**: November 2026
 - **Minimum Python**: 3.8+
 - **Tested Platforms**: Windows 10, Windows 11

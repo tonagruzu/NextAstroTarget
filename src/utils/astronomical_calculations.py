@@ -95,7 +95,7 @@ class AstronomicalCalculator:
             
             # Convert to degrees and normalize azimuth
             altitude_deg = altitude * self.RADIANS_TO_DEGREES
-            azimuth_deg = (azimuth * self.RADIANS_TO_DEGREES + 180) % 360
+            azimuth_deg = azimuth * self.RADIANS_TO_DEGREES % 360.0
             
             return altitude_deg, azimuth_deg
             
@@ -470,7 +470,7 @@ class AstronomicalCalculator:
             
             # Convert to degrees and normalize azimuth
             altitude_deg = altitude * self.RADIANS_TO_DEGREES
-            azimuth_deg = (azimuth * self.RADIANS_TO_DEGREES + 180) % 360
+            azimuth_deg = azimuth * self.RADIANS_TO_DEGREES % 360.0
             
             return altitude_deg, azimuth_deg
             
