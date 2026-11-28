@@ -26,25 +26,24 @@ from src.database.planning_repository import PlanningRepository
 from src.utils.astronomical_calculations import AstronomicalCalculator
 from src.utils.image_service import ImageService
 
-COL_LIKE = 0
-COL_PLAN = 1
-COL_OBJECT = 2
-COL_NICK = 3
-COL_TYPE = 4
-COL_SUBTYPE = 5
-COL_CONSTELLATION = 6
-COL_RA = 7
-COL_DEC = 8
-COL_SIZE = 9
-COL_MAGNITUDE = 10
-COL_RATING = 11
-COL_TRANSIT = 12
-COL_ALTITUDE = 13
-COL_ALT_1H = 14
-COL_ALT_2H = 15
-COL_ALT_3H = 16
-COL_MOON_SEP = 17
-COL_MOON_INDEX = 18
+COL_PLAN = 0
+COL_OBJECT = 1
+COL_NICK = 2
+COL_TYPE = 3
+COL_SUBTYPE = 4
+COL_CONSTELLATION = 5
+COL_RA = 6
+COL_DEC = 7
+COL_SIZE = 8
+COL_MAGNITUDE = 9
+COL_RATING = 10
+COL_TRANSIT = 11
+COL_ALTITUDE = 12
+COL_ALT_1H = 13
+COL_ALT_2H = 14
+COL_ALT_3H = 15
+COL_MOON_SEP = 16
+COL_MOON_INDEX = 17
 
 
 class PySide6TargetSelectionGUI(QWidget):
@@ -146,7 +145,7 @@ class PySide6TargetSelectionGUI(QWidget):
         """Configure table widget."""
         # Columns
         columns = [
-            "❤️", "Plan", "Object", "Nick", "Type", "Subtype", "Constellation",
+            "Plan", "Object", "Nick", "Type", "Subtype", "Constellation",
             "RA", "Dec", "Size", "Magnitude", "Rating",
             "Transit", "Altitude", "Alt +1h", "Alt +2h", "Alt +3h",
             "Moon Sep.", "Moon Idx"
@@ -168,7 +167,6 @@ class PySide6TargetSelectionGUI(QWidget):
         header.setSectionResizeMode(COL_NICK, QHeaderView.ResizeToContents)  # Nick auto-sizes to content
         
         # Set specific column widths
-        self.table.setColumnWidth(COL_LIKE, 50)   # Like column - wide enough for heart emoji
         self.table.setColumnWidth(COL_PLAN, 55)   # Session candidate checkbox
         self.table.setColumnWidth(COL_OBJECT, 120)  # Object column - narrow for short IDs
         self.table.setColumnWidth(COL_RATING, 120)  # Rating column - wide enough for 5 stars (⭐⭐⭐⭐⭐)
@@ -339,11 +337,8 @@ class PySide6TargetSelectionGUI(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
 
-            # Get liked status from database
+            # Get the object name for the row
             object_name = obj.get('object_name', '')
-            is_liked = self.db_manager.get_liked_status(object_name)
-
-            self.set_table_item(row, COL_LIKE, '❤️' if is_liked else '')
 
             plan_item = QTableWidgetItem("")
             plan_item.setFlags(
@@ -478,7 +473,7 @@ class PySide6TargetSelectionGUI(QWidget):
         item = QTableWidgetItem(str(text) if text else "")
         
         # Column-specific alignment
-        # Left-aligned: Object (1), Nick (2), Rating (10)
+        # Left-aligned: Object, Nick, Rating
         # Center-aligned: All others
         if alignment is None:
             if col in [COL_OBJECT, COL_NICK, COL_RATING]:
@@ -1023,62 +1018,8 @@ class PySide6TargetSelectionGUI(QWidget):
             name_label = QLabel(f"<h2 style='color: #4A9EFF;'>{obj_data.get('object_name', 'Unknown')}</h2>")
             layout.addWidget(name_label)
             
-            # Like button
-            object_name = obj_data.get('object_name', '')
-            is_liked = self.db_manager.get_liked_status(object_name)
-            
-            like_btn = QPushButton()
-            like_btn.setCheckable(True)
-            like_btn.setChecked(is_liked)
-            like_btn.setFixedHeight(40)
-            like_btn.setFixedWidth(200)
-            
-            def update_like_button():
-                if like_btn.isChecked():
-                    like_btn.setText("❤️ Added to Session")
-                    like_btn.setStyleSheet("""
-                        QPushButton {
-                            background-color: #E74C3C;
-                            color: white;
-                            font-weight: bold;
-                            border-radius: 4px;
-                            font-size: 11pt;
-                        }
-                        QPushButton:hover {
-                            background-color: #C0392B;
-                        }
-                    """)
-                else:
-                    like_btn.setText("🤍 Add to Session")
-                    like_btn.setStyleSheet("""
-                        QPushButton {
-                            background-color: #3a3a3a;
-                            color: white;
-                            font-weight: bold;
-                            border: 2px solid #E74C3C;
-                            border-radius: 4px;
-                            font-size: 11pt;
-                        }
-                        QPushButton:hover {
-                            background-color: #4a4a4a;
-                        }
-                    """)
-            
-            update_like_button()
-            
-            def toggle_like():
-                new_status = like_btn.isChecked()
-                if self.db_manager.update_liked_status(object_name, new_status):
-                    update_like_button()
-                    # Refresh table to show updated heart icon
-                    self.update_table_display()
-                else:
-                    # Revert button state if database update failed
-                    like_btn.setChecked(not new_status)
-                    QMessageBox.warning(dialog, "Error", "Failed to update like status.")
-            
-            like_btn.clicked.connect(toggle_like)
-            layout.addWidget(like_btn, alignment=Qt.AlignCenter)
+            # Session marking is handled by the Plan checkbox in the table and
+            # the target list's context menu; the old heart button is retired.
 
             # Open on Astrobin (opens the author's page in the default browser)
             astrobin_url = (obj_data.get('astrobin_url') or '').strip()

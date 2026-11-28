@@ -137,6 +137,12 @@ All external lookups are read-only, opt-in, cached with a timestamp, and fall ba
 No external source is required for the feature to work. No source provides universal Hα/OIII/SII
 fluxes, so the filter balance cannot be made exact from public data alone.
 
+Implementation notes: enrichment lives in `src/planning/enrichment.py`, is disabled by default
+(`Imaging.enrichment_enabled`), uses a bounded HTTP timeout and a JSON cache under `data/`. SIMBAD
+is queried through the TAP mirror (Harvard/IDIA/Strasbourg fallback), NED through its TAP
+`objdir`, and HyperLEDA through its object page. Local catalogue values always win; the merged
+record is stored in the derived strategy's inputs and the source is named in its notes.
+
 ### 4b. Filter balance policy
 
 - If the workbook has phase hours, use them.

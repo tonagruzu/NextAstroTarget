@@ -207,6 +207,10 @@ class ModernMainWindow(QMainWindow):
         # Current screen tracking
         self.current_screen = None
         self.screens = {}
+        # Keep the target list alive while the Projects screen is shown so the
+        # user's filters, search text and Plan marks survive the round trip.
+        self.target_selection_screen = None
+        self.session_planner_screen = None
         
         # Observatory settings
         self.observatory = {
@@ -1081,43 +1085,62 @@ class ModernMainWindow(QMainWindow):
         except Exception as e:
             self.logger.warning("Desktop shortcut management failed: %s", e)
             
+    def _detach_object_screen(self):
+        """Remove the current child widget without destroying it."""
+        layout = self.object_data_container.layout()
+        if layout is None:
+            return
+        while layout.count():
+            child = layout.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.setParent(None)
+
+    def _discard_session_planner(self):
+        if self.session_planner_screen is not None:
+            self.session_planner_screen.deleteLater()
+            self.session_planner_screen = None
+
     def show_target_selection_screen(self):
-        """Show modern target selection screen."""
+        """Show the target selection screen, preserving its filters and marks."""
         self.top_widget.show()
         self.main_splitter.setSizes([250, 750])
-        if self.current_screen:
-            # Clear existing screen
-            layout = self.object_data_container.layout()
-            if layout:
-                while layout.count():
-                    child = layout.takeAt(0)
-                    if child.widget():
-                        child.widget().deleteLater()
-            else:
-                layout = QVBoxLayout(self.object_data_container)
-                
-        else:
+        self._detach_object_screen()
+        self._discard_session_planner()
+
+        layout = self.object_data_container.layout()
+        if layout is None:
             layout = QVBoxLayout(self.object_data_container)
-            
-        # Create target selection GUI
+
+        if self.target_selection_screen is None:
+            try:
+                target_gui = PySide6TargetSelectionGUI(
+                    self.object_data_container,
+                    self.db_manager,
+                    self.observatory,
+                    self.observation_datetime,
+                )
+                target_gui.add_to_project_requested.connect(
+                    self.add_marked_targets_to_project
+                )
+                self.target_selection_screen = target_gui
+            except Exception as e:
+                self.logger.error(f"Failed to create target selection screen: {e}")
+                error_label = QLabel(f"Error loading target selection: {str(e)}")
+                layout.addWidget(error_label)
+                return
+
+        target_gui = self.target_selection_screen
+        layout.addWidget(target_gui)
+        target_gui.show()
+        self.current_screen = target_gui
+        # Recalculate altitudes while keeping the active filter/search result.
         try:
-            target_gui = PySide6TargetSelectionGUI(
-                self.object_data_container,
-                self.db_manager,
-                self.observatory,
-                self.observation_datetime  # Pass observation datetime for altitude calculations
-            )
-            target_gui.add_to_project_requested.connect(
-                self.add_marked_targets_to_project
-            )
-            layout.addWidget(target_gui)
-            self.current_screen = target_gui
-            self.status_bar.showMessage("Target Selection - Use filters to refine results")
-        except Exception as e:
-            self.logger.error(f"Failed to create target selection screen: {e}")
-            error_label = QLabel(f"Error loading target selection: {str(e)}")
-            layout.addWidget(error_label)
-            
+            target_gui.update_astronomical_calculations()
+        except Exception as exc:
+            self.logger.warning("Could not refresh target calculations: %s", exc)
+        self.status_bar.showMessage("Target Selection - Use filters to refine results")
+
     @Slot()
     def add_marked_targets_to_project(self):
         """Switch to Projects and add the currently marked targets."""
@@ -1131,18 +1154,16 @@ class ModernMainWindow(QMainWindow):
         """Show the scheduling projects screen using the full window."""
         # The target page's timing/location, sun/moon, filters and weather panels
         # are not relevant while planning a project; hide them to give the
-        # project panels the whole window. The project screen has its own back
-        # action.
+        # project panels the whole window. The target list is detached, not
+        # destroyed, so filters and Plan marks survive the return trip.
         self.top_widget.hide()
         self.main_splitter.setSizes([0, 10000])
 
+        self._detach_object_screen()
+        self._discard_session_planner()
         layout = self.object_data_container.layout()
         if layout is None:
             layout = QVBoxLayout(self.object_data_container)
-        while layout.count():
-            child = layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
 
         try:
             planner = SessionPlannerScreen(
@@ -1155,6 +1176,7 @@ class ModernMainWindow(QMainWindow):
             )
             planner.back_requested.connect(self.show_target_selection_screen)
             layout.addWidget(planner)
+            self.session_planner_screen = planner
             self.current_screen = planner
             self.status_bar.showMessage(
                 "Scheduling Projects - create a monthly project and add marked targets"
@@ -1966,13 +1988,12 @@ class ModernMainWindow(QMainWindow):
                 <ul>
                     <li><strong>Plan checkbox:</strong> In the target list, tick "Plan" to mark a target as a session candidate.</li>
                     <li><strong>Projects button:</strong> Opens the Scheduling Projects screen.</li>
-                    <li><strong>New project:</strong> Set a name, start/end dates, priority, slot duration, twilight, minimum altitude and moon limit, then Save.</li>
+                    <li><strong>New project:</strong> Set a name, start/end dates, priority, minimum window, twilight, minimum altitude and moon limit, then Save.</li>
                     <li><strong>Add marked targets:</strong> Copies the ticked targets into the project with budgets taken from the imported strategy workbook.</li>
                     <li><strong>Edit budgets:</strong> Adjust the Ha/OIII, SII/OIII and UV/IR hours and frame lengths per target.</li>
-                    <li><strong>Derive strategies:</strong> Fills a starting strategy for targets without workbook data, using type, size, surface brightness and your Bortle/equipment settings. Galaxies get RGB-only; workbook targets are never overwritten.</li>
-                    <li><strong>Apply derived budgets:</strong> Copies a derived strategy's phase budgets into the project target.</li>
-                    <li><strong>Apply profile budgets:</strong> Re-fills a target's phase budgets from its current workbook or derived profile, useful after the strategy changes proportion.</li>
-                    <li><strong>Expand to components:</strong> For a large region such as the Cygnus Loop, replaces it with the workbook-profiled components (NGC 6960 / NGC 6992 / NGC 6995).</li>
+                    <li><strong>Use recommended budgets:</strong> Fills or refreshes the selected target (or every target when none is selected) from its workbook/derived profile. A starting strategy is derived automatically for targets without workbook data; galaxies get RGB-only and workbook targets are never overwritten.</li>
+                    <li><strong>Right-click menu:</strong> Strategy details, reordering, removing a target and "Replace region with components" (for example the Cygnus Loop components NGC 6960 / NGC 6992 / NGC 6995) live here to keep the main button row short.</li>
+                    <li><strong>Online enrichment:</strong> Optional, off by default. When ticked, derivation can fill missing type, size and surface brightness from SIMBAD, NED and HyperLEDA. Lookups are read-only, cached locally, use a timeout and fall back to local data on failure.</li>
                     <li><strong>Source column:</strong> Shows whether values come from the workbook or a derived strategy, with its confidence.</li>
                     <li><strong>Forecast:</strong> Choose a night inside the project period to see visibility-aware slots in local time, with a separate booked time for Ha/OIII, SII/OIII and UV/IR (10-frame rotation), plus any target that cannot be scheduled and why.</li>
                     <li><strong>Target Scheduler worksheet:</strong> Shows the project values, target coordinates and exposure plans to type into the NINA Target Scheduler plugin. Use Copy or Export CSV.</li>

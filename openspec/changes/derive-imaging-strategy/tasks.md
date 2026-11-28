@@ -13,7 +13,7 @@
 - [x] 2.3 Implement the Bortle sky-background table and the physical integration model (sky flux, catalogue surface brightness when present, magnitude/size proxy otherwise, desired SNR by rating, family calibration constant), with clamps and rounding; verify that darker skies and brighter targets reduce the budget, values stay in range, and the model reproduces the workbook anchor
 - [x] 2.4 Implement the Glover sky-limited frame length and family overrides (including bright-core HDR detection) for Bortle/f-ratio combinations; verify table cases for Bortle 4/6/8 and bright versus faint objects
 - [x] 2.5 Implement confidence, explanation and `inputs_json`; verify low confidence for unknown types and for targets whose narrowband brightness is inferred only from type/size
-- [ ] 2.6 Add optional read-only catalogue enrichment behind an off-by-default setting: SIMBAD (type, IDs, dimensions, fluxes), NED and HyperLEDA (galaxy surface photometry), with local cache, timeout, and fallback to local data; verify cache reuse and that a failed request still derives a strategy with a warning
+- [x] 2.6 Add optional read-only catalogue enrichment behind an off-by-default setting: SIMBAD (type, IDs, dimensions, fluxes), NED and HyperLEDA (galaxy surface photometry), with local cache, timeout, and fallback to local data; verify cache reuse and that a failed request still derives a strategy with a warning
 
 ## 3. Batch and application
 
@@ -24,7 +24,7 @@
 ## 4. UI
 
 - [x] 4.1 Add a source column/badge to the project target table (`workbook`, `derived (nn%)`, `manual`, `none`) and style derived rows distinctly; verify with mixed projects
-- [x] 4.2 Add the "Derive strategies" action and preview dialog to the project screen; verify the summary reports derived/skipped/unclassified counts
+- [x] 4.2 Add the "Use recommended budgets" action (deriving a strategy when absent) and remove redundant derive/apply buttons; verify the summary reports derived/skipped/unclassified counts
 - [x] 4.3 Extend the target details dialog with source, explanation, confidence and inputs; verify a workbook target, a derived target and an unclassified target
 - [x] 4.4 Add the strategy source and confidence to the Target Scheduler worksheet; verify a project with workbook and derived targets
 

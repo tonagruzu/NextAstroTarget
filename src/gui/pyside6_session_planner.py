@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QDate, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QDate, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDialog,
@@ -27,9 +29,11 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -43,6 +47,7 @@ from src.horizon.horizon_profile import HorizonProfile
 from src.horizon.horizon_loader import load_configured_horizon
 from src.planning.forecast import TargetInfo, forecast_night
 from src.planning.catalogue import load_catalogue as load_catalogue_objects
+from src.planning.enrichment import CatalogueEnricher
 from src.planning.imaging_settings import ImagingSettings
 from src.planning.strategy_derivation import (
     derive_strategy,
@@ -53,6 +58,7 @@ from src.planning.models import PHASE_LABELS, PhaseBudget, ProjectTarget, Schedu
 from src.planning.profile_importer import default_phase_budgets
 from src.planning.settings import PlanningSettings
 from src.planning.ts_worksheet import build_worksheet
+from src.paths import data_dir
 
 STATE_NAMES = ["Draft", "Active", "Inactive", "Closed"]
 PRIORITY_NAMES = ["Low", "Normal", "High"]
@@ -262,6 +268,7 @@ class SessionPlannerScreen(QWidget):
         self.imaging_settings = ImagingSettings.load(
             get_setting=db_manager.get_setting
         )
+        self._enricher: Optional[CatalogueEnricher] = None
         self.catalogue_objects = load_catalogue_objects(db_manager.db_path)
         self._refresh_profiles_if_needed()
         if horizon_profile is None:
@@ -325,6 +332,8 @@ class SessionPlannerScreen(QWidget):
         left = QVBoxLayout()
         left.setContentsMargins(8, 8, 8, 8)
         self.project_list = QListWidget()
+        self.project_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.project_list.setTextElideMode(Qt.ElideRight)
         self.project_list.currentItemChanged.connect(self._on_project_selected)
         left.addWidget(self.project_list, 1)
         row = QHBoxLayout()
@@ -337,79 +346,97 @@ class SessionPlannerScreen(QWidget):
         left.addLayout(row)
         projects_box = QGroupBox("Projects")
         projects_box.setLayout(left)
-        projects_box.setMinimumWidth(260)
-        projects_box.setMaximumWidth(320)
+        projects_box.setMinimumWidth(340)
+        projects_box.setMaximumWidth(460)
         splitter.addWidget(projects_box)
 
         right = QVBoxLayout()
         right.setContentsMargins(6, 0, 6, 0)
         splitter.addLayout(right, 1)
 
-        form_box = QGroupBox("Project")
-        form_box.setMinimumHeight(240)
+        form_box = QGroupBox("Project details")
+        form_box.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Maximum)
         form = QGridLayout(form_box)
-        form.setVerticalSpacing(8)
-        form.setHorizontalSpacing(12)
-        form.setContentsMargins(12, 12, 12, 12)
-        form.setColumnStretch(1, 1)
-        form.setColumnStretch(3, 1)
+        form.setVerticalSpacing(5)
+        form.setHorizontalSpacing(10)
+        form.setContentsMargins(10, 8, 10, 8)
 
         self.name_edit = QLineEdit()
+        self.name_edit.setMaximumWidth(220)
         form.addWidget(QLabel("Name"), 0, 0)
-        form.addWidget(self.name_edit, 0, 1, 1, 3)
+        form.addWidget(self.name_edit, 0, 1, 1, 2)
 
         dates = QHBoxLayout()
+        dates.setSpacing(6)
         self.start_edit = QDateEdit(calendarPopup=True)
         self.start_edit.setDisplayFormat("yyyy-MM-dd")
+        self.start_edit.setMaximumWidth(115)
         self.end_edit = QDateEdit(calendarPopup=True)
         self.end_edit.setDisplayFormat("yyyy-MM-dd")
+        self.end_edit.setMaximumWidth(115)
         dates.addWidget(self.start_edit)
         dates.addWidget(QLabel("to"))
         dates.addWidget(self.end_edit)
+        dates.addStretch()
         dates_widget = QWidget()
         dates_widget.setLayout(dates)
-        form.addWidget(QLabel("Period"), 1, 0)
-        form.addWidget(dates_widget, 1, 1, 1, 3)
+        form.addWidget(QLabel("Period"), 0, 3)
+        form.addWidget(dates_widget, 0, 4, 1, 2)
 
         self.priority_combo = QComboBox()
         self.priority_combo.addItems(PRIORITY_NAMES)
+        self.priority_combo.setMaximumWidth(120)
         self.state_combo = QComboBox()
         self.state_combo.addItems(STATE_NAMES)
-        form.addWidget(QLabel("Priority"), 2, 0)
-        form.addWidget(self.priority_combo, 2, 1)
-        form.addWidget(QLabel("State"), 2, 2)
-        form.addWidget(self.state_combo, 2, 3)
+        self.state_combo.setMaximumWidth(120)
+        form.addWidget(QLabel("Priority"), 1, 0)
+        form.addWidget(self.priority_combo, 1, 1)
+        form.addWidget(QLabel("State"), 1, 2)
+        form.addWidget(self.state_combo, 1, 3)
 
         self.slot_spin = QSpinBox()
         self.slot_spin.setRange(5, 600)
         self.slot_spin.setSuffix(" min")
+        self.slot_spin.setMaximumWidth(100)
         self.slot_spin.setToolTip(
             "Minimum continuous window above the horizon required to consider a target."
         )
+        form.addWidget(QLabel("Window"), 1, 4)
+        form.addWidget(self.slot_spin, 1, 5)
+
         self.twilight_spin = QDoubleSpinBox()
         self.twilight_spin.setRange(-30, 0)
         self.twilight_spin.setDecimals(0)
         self.twilight_spin.setSuffix("°")
-        form.addWidget(QLabel("Minimum window"), 3, 0)
-        form.addWidget(self.slot_spin, 3, 1)
-        form.addWidget(QLabel("Twilight"), 3, 2)
-        form.addWidget(self.twilight_spin, 3, 3)
+        self.twilight_spin.setMaximumWidth(100)
+        form.addWidget(QLabel("Twilight"), 2, 0)
+        form.addWidget(self.twilight_spin, 2, 1)
 
         self.min_alt_spin = QDoubleSpinBox()
         self.min_alt_spin.setRange(0, 89)
         self.min_alt_spin.setDecimals(1)
         self.min_alt_spin.setSuffix("°")
+        self.min_alt_spin.setMaximumWidth(100)
+        self.min_alt_spin.setToolTip(
+            "Targets must rise at least this high for the window to count."
+        )
+        form.addWidget(QLabel("Altitude"), 2, 2)
+        form.addWidget(self.min_alt_spin, 2, 3)
+
         self.moon_spin = QDoubleSpinBox()
         self.moon_spin.setRange(0, 100)
         self.moon_spin.setDecimals(0)
-        form.addWidget(QLabel("Minimum altitude"), 4, 0)
-        form.addWidget(self.min_alt_spin, 4, 1)
-        form.addWidget(QLabel("Moon index limit"), 4, 2)
-        form.addWidget(self.moon_spin, 4, 3)
+        self.moon_spin.setMaximumWidth(100)
+        self.moon_spin.setToolTip(
+            "Maximum moon index (0–100); 0 disables the moon limit."
+        )
+        form.addWidget(QLabel("Moon"), 2, 4)
+        form.addWidget(self.moon_spin, 2, 5)
 
         self.notes_edit = QLineEdit()
-        form.addWidget(QLabel("Notes"), 5, 0)
-        form.addWidget(self.notes_edit, 5, 1, 1, 3)
+        self.notes_edit.setMaximumWidth(280)
+        form.addWidget(QLabel("Notes"), 3, 0)
+        form.addWidget(self.notes_edit, 3, 1, 1, 4)
 
         for widget in (
             self.name_edit,
@@ -423,15 +450,21 @@ class SessionPlannerScreen(QWidget):
             self.moon_spin,
             self.notes_edit,
         ):
-            widget.setMinimumHeight(26)
+            widget.setMinimumHeight(24)
+            widget.setMaximumHeight(28)
+        dates_widget.setMaximumHeight(28)
 
         save_btn = QPushButton("Save project")
         save_btn.clicked.connect(self.save_project)
-        form.addWidget(save_btn, 6, 3)
-        right.addWidget(form_box)
+        form.addWidget(save_btn, 3, 5, alignment=Qt.AlignRight)
 
-        target_box = QGroupBox("Project targets and budgets")
-        target_box.setMinimumHeight(250)
+        form_row = QHBoxLayout()
+        form_row.addWidget(form_box)
+        form_row.addStretch(1)
+        right.addLayout(form_row)
+
+        target_box = QGroupBox("Project targets")
+        target_box.setMinimumHeight(220)
         target_layout = QVBoxLayout(target_box)
         self.target_table = QTableWidget()
         self.target_table.setColumnCount(11)
@@ -453,6 +486,10 @@ class SessionPlannerScreen(QWidget):
         self.target_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.target_table.setSelectionMode(QTableWidget.SingleSelection)
         self.target_table.verticalHeader().setVisible(False)
+        self.target_table.setToolTip(
+            "Double-click for strategy details. Right-click for budgets, reordering "
+            "and component expansion."
+        )
         target_header = self.target_table.horizontalHeader()
         target_header.setStretchLastSection(False)
         target_header.setMinimumSectionSize(55)
@@ -469,6 +506,10 @@ class SessionPlannerScreen(QWidget):
         self.target_table.setColumnWidth(9, 90)
         target_header.setSectionResizeMode(10, QHeaderView.Stretch)
         self.target_table.doubleClicked.connect(self.show_target_profile)
+        self.target_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.target_table.customContextMenuRequested.connect(
+            self._show_target_context_menu
+        )
         target_layout.addWidget(self.target_table)
         buttons = QHBoxLayout()
         add_btn = QPushButton("Add marked targets")
@@ -477,38 +518,30 @@ class SessionPlannerScreen(QWidget):
         remove_btn.clicked.connect(self.remove_target)
         budget_btn = QPushButton("Edit budgets")
         budget_btn.clicked.connect(self.edit_budgets)
-        derive_btn = QPushButton("Derive strategies")
-        derive_btn.clicked.connect(self.derive_strategies)
-        apply_btn = QPushButton("Apply derived budgets")
-        apply_btn.clicked.connect(self.apply_derived_budgets)
-        apply_profile_btn = QPushButton("Apply profile budgets")
-        apply_profile_btn.clicked.connect(self.apply_profile_budgets)
-        expand_btn = QPushButton("Expand to components")
-        expand_btn.clicked.connect(self.expand_region)
-        up_btn = QPushButton("↑")
-        up_btn.setMaximumWidth(40)
-        up_btn.clicked.connect(lambda: self.move_target(-1))
-        down_btn = QPushButton("↓")
-        down_btn.setMaximumWidth(40)
-        down_btn.clicked.connect(lambda: self.move_target(1))
-        for widget in (
-            add_btn,
-            remove_btn,
-            budget_btn,
-            derive_btn,
-            apply_btn,
-            apply_profile_btn,
-            expand_btn,
-            up_btn,
-            down_btn,
-        ):
+        recommended_btn = QPushButton("Use recommended budgets")
+        recommended_btn.setToolTip(
+            "Derive a strategy when no workbook profile exists, then replace the "
+            "selected target's budgets (or every target when nothing is selected)."
+        )
+        recommended_btn.clicked.connect(self.apply_profile_budgets)
+        for widget in (add_btn, remove_btn, budget_btn, recommended_btn):
             buttons.addWidget(widget)
         buttons.addStretch()
+        self.enrichment_check = QCheckBox("Online enrichment")
+        self.enrichment_check.setChecked(self.imaging_settings.enrichment_enabled)
+        self.enrichment_check.setToolTip(
+            "Fill missing type, size and surface brightness from SIMBAD/NED/HyperLEDA "
+            "during strategy derivation. Read-only, cached locally, off by default. "
+            "The first lookup per target can take a few seconds."
+        )
+        self.enrichment_check.toggled.connect(self._on_enrichment_toggled)
+        buttons.addWidget(self.enrichment_check)
         target_layout.addLayout(buttons)
         right.addWidget(target_box, 1)
 
         forecast_box = QGroupBox("Night forecast")
         forecast_box.setMinimumHeight(250)
+        forecast_box.setMaximumWidth(1250)
         forecast_layout = QVBoxLayout(forecast_box)
         controls = QHBoxLayout()
         self.forecast_date = QDateEdit(calendarPopup=True)
@@ -544,42 +577,68 @@ class SessionPlannerScreen(QWidget):
         self.forecast_table.verticalHeader().setVisible(False)
         forecast_header = self.forecast_table.horizontalHeader()
         forecast_header.setStretchLastSection(False)
-        for column in range(9):
-            forecast_header.setSectionResizeMode(column, QHeaderView.Interactive)
+        forecast_header.setMinimumSectionSize(80)
+        forecast_header.setSectionResizeMode(0, QHeaderView.Interactive)
         self.forecast_table.setColumnWidth(0, 180)
-        self.forecast_table.setColumnWidth(1, 85)
-        self.forecast_table.setColumnWidth(2, 85)
-        self.forecast_table.setColumnWidth(3, 65)
-        self.forecast_table.setColumnWidth(4, 85)
-        self.forecast_table.setColumnWidth(5, 85)
-        self.forecast_table.setColumnWidth(6, 80)
-        self.forecast_table.setColumnWidth(7, 60)
-        self.forecast_table.setColumnWidth(8, 65)
+        for column in range(1, 9):
+            forecast_header.setSectionResizeMode(column, QHeaderView.Interactive)
+        # Size the condition columns from the actual header font so labels such
+        # as "Window start" and "SII/OIII" are never truncated.
+        header_metrics = QFontMetrics(forecast_header.font())
+        for column in range(1, 9):
+            label = self.forecast_table.horizontalHeaderItem(column).text()
+            self.forecast_table.setColumnWidth(
+                column, header_metrics.horizontalAdvance(label) + 28
+            )
         self.forecast_table.itemSelectionChanged.connect(
             self._update_forecast_details
         )
+        forecast_layout.addWidget(self.forecast_table, 1)
 
-        forecast_content = QHBoxLayout()
-        forecast_content.addWidget(self.forecast_table, 1)
-        details_box = QGroupBox("Selected target strategy")
-        details_box.setMinimumWidth(320)
-        details_box.setMaximumWidth(460)
-        details_layout = QVBoxLayout(details_box)
+        self._forecast_targets = []
+        self._forecast_slots = []
+        self.unscheduled_label = QLabel("")
+        self.unscheduled_label.setWordWrap(True)
+        forecast_layout.addWidget(self.unscheduled_label)
+
+        # The strategy panel is deliberately outside the forecast group: the
+        # forecast stays compact (the Target column is capped) and the strategy
+        # text fills the free space to its right.
+        strategy_box = QGroupBox("Target strategy")
+        strategy_box.setMinimumWidth(300)
+        strategy_layout = QVBoxLayout(strategy_box)
         self.forecast_details = QPlainTextEdit()
         self.forecast_details.setReadOnly(True)
         self.forecast_details.setPlaceholderText(
             "Select a forecast row to see how this target should be imaged: "
             "filters, Ha/SII split, RGB stars, HDR and rationale."
         )
-        details_layout.addWidget(self.forecast_details)
-        forecast_content.addWidget(details_box)
-        forecast_layout.addLayout(forecast_content, 1)
-        self._forecast_targets = []
-        self._forecast_slots = []
-        self.unscheduled_label = QLabel("")
-        self.unscheduled_label.setWordWrap(True)
-        forecast_layout.addWidget(self.unscheduled_label)
-        right.addWidget(forecast_box, 1)
+        strategy_layout.addWidget(self.forecast_details)
+
+        forecast_row = QHBoxLayout()
+        forecast_row.addWidget(forecast_box, 3)
+        forecast_row.addWidget(strategy_box, 1)
+        right.addLayout(forecast_row, 1)
+
+    def _fit_forecast_columns(self):
+        """Let the Target column use the spare width, capped to stay compact."""
+        if not hasattr(self, "forecast_table"):
+            return
+        fixed = sum(
+            self.forecast_table.columnWidth(column) for column in range(1, 9)
+        )
+        available = self.forecast_table.viewport().width() - fixed
+        self.forecast_table.setColumnWidth(0, max(120, min(200, available)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_forecast_columns()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # The first resize event can arrive before the tables receive their
+        # final width; recompute once the layout has settled.
+        QTimer.singleShot(0, self._fit_forecast_columns)
 
     # ------------------------------------------------------------------
     # Catalogue and project helpers
@@ -626,11 +685,14 @@ class SessionPlannerScreen(QWidget):
         self.project_list.clear()
         summaries = self.repo.list_projects()
         for summary in summaries:
-            item = QListWidgetItem(
+            full_text = (
                 f"{summary.name}  ({summary.period_start} → {summary.period_end}, "
                 f"{summary.target_count} targets)"
             )
-            item.setToolTip(item.text())
+            item = QListWidgetItem(
+                f"{summary.name}  ·  {summary.target_count} targets"
+            )
+            item.setToolTip(full_text)
             item.setData(Qt.UserRole, summary.id)
             self.project_list.addItem(item)
             if current_id == summary.id:
@@ -999,11 +1061,7 @@ class SessionPlannerScreen(QWidget):
         existing = {target.object_name for target in self.current_project.targets}
         added = 0
         for name in sorted(marked - existing):
-            profile = self.repo.get_effective_profile(name)
-            if profile is None:
-                profile = self._derive_for_target(name)
-                if profile is not None:
-                    self.repo.save_derived_strategy(profile)
+            profile = self._ensure_profile(name)
             phases = list(default_phase_budgets(profile).values()) if profile else []
             try:
                 self.repo.add_target(self.current_project.id, name, phases)
@@ -1145,6 +1203,37 @@ class SessionPlannerScreen(QWidget):
         item = self.target_table.item(row, 0)
         return item.data(Qt.UserRole) if item else None
 
+    def _show_target_context_menu(self, position):
+        if self.current_project is None:
+            return
+        index = self.target_table.indexAt(position)
+        if not index.isValid():
+            return
+        self.target_table.selectRow(index.row())
+        name = self._selected_target_name()
+        if not name:
+            return
+
+        menu = QMenu(self)
+        menu.addAction("Strategy details…", lambda: self.show_target_profile())
+        menu.addAction("Edit budgets…", lambda: self.edit_budgets())
+        menu.addAction(
+            "Use recommended budgets", lambda: self.apply_profile_budgets()
+        )
+        menu.addSeparator()
+        menu.addAction(
+            "Replace region with components…", lambda: self.expand_region()
+        )
+        menu.addSeparator()
+        row = self.target_table.currentRow()
+        up = menu.addAction("Move up", lambda: self.move_target(-1))
+        up.setEnabled(row > 0)
+        down = menu.addAction("Move down", lambda: self.move_target(1))
+        down.setEnabled(row < self.target_table.rowCount() - 1)
+        menu.addSeparator()
+        menu.addAction("Remove from project", lambda: self.remove_target())
+        menu.exec_(self.target_table.viewport().mapToGlobal(position))
+
     def remove_target(self):
         name = self._selected_target_name()
         if self.current_project is None or not name:
@@ -1175,10 +1264,49 @@ class SessionPlannerScreen(QWidget):
         self.current_project = self.repo.get_project(self.current_project.id)
         self._refresh_targets()
 
+    def _get_enricher(self) -> CatalogueEnricher:
+        if self._enricher is None:
+            self._enricher = CatalogueEnricher(
+                cache_path=data_dir() / "enrichment_cache.json",
+                timeout=self.imaging_settings.enrichment_timeout,
+            )
+        return self._enricher
+
+    def _on_enrichment_toggled(self, checked: bool):
+        try:
+            self.db_manager.save_setting(
+                "imaging_enrichment_enabled", "yes" if checked else "no"
+            )
+        except Exception as exc:
+            self.logger.warning("Could not persist enrichment setting: %s", exc)
+        self.imaging_settings = replace(
+            self.imaging_settings, enrichment_enabled=checked
+        )
+        self._enricher = None
+
+    def _enrich_object(self, obj):
+        """Return the object enriched by public catalogues, or the original."""
+        if not self.imaging_settings.enrichment_enabled:
+            return obj
+        try:
+            enriched, record = self._get_enricher().enrich(obj)
+        except Exception as exc:
+            self.logger.warning("Catalogue enrichment failed for %s: %s", obj.name, exc)
+            return obj
+        if record is None:
+            return obj
+        if enriched == obj:
+            self.logger.info("%s: enrichment found no missing characteristics", obj.name)
+            return obj
+        note = f"Enriched from {record.source} (read-only, cached)."
+        self.logger.info("%s %s", obj.name, note)
+        return replace(enriched, notes=(enriched.notes + " " + note).strip())
+
     def _derive_for_target(self, name: str):
         obj = self.catalogue_objects.get(name)
         if obj is None:
             return None
+        obj = self._enrich_object(obj)
         region = find_region_profile(
             obj, self.catalogue_objects, self.repo.get_profiles()
         )
@@ -1186,118 +1314,19 @@ class SessionPlannerScreen(QWidget):
             return region
         return derive_strategy(obj, self.imaging_settings)
 
-    def derive_strategies(self):
-        if self.current_project is None:
-            QMessageBox.information(self, "Derive strategies", "Select a project first.")
-            return
-        candidates = [
-            target
-            for target in self.current_project.targets
-            if self.repo.get_profile(target.object_name) is None
-        ]
-        if not candidates:
-            QMessageBox.information(
-                self,
-                "Derive strategies",
-                "Every project target already has a workbook profile.",
-            )
-            return
-
-        derived = []
-        skipped = []
-        for target in candidates:
-            profile = self._derive_for_target(target.object_name)
-            if profile is None:
-                skipped.append(target.object_name)
-                continue
-            derived.append(profile)
-        if not derived:
-            QMessageBox.warning(
-                self,
-                "Derive strategies",
-                "No catalogue characteristics were found for these targets.",
-            )
-            return
-
-        preview = "\n".join(
-            f"{profile.object_name}: {profile.nb_filters}; "
-            f"NB {profile.nb_integration_hours or 0:g} h; "
-            f"RGB {profile.rgb_phase_minutes} min; "
-            f"confidence {profile.confidence:.0%}"
-            for profile in derived
-        )
-        box = QMessageBox(self)
-        box.setWindowTitle("Derive strategies")
-        box.setText(
-            f"Derive strategies for {len(derived)} target(s)? "
-            "Workbook profiles are never changed."
-        )
-        if skipped:
-            box.setInformativeText("Not in catalogue: " + ", ".join(skipped))
-        box.setDetailedText(preview)
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.setDefaultButton(QMessageBox.No)
-        if box.exec() != QMessageBox.Yes:
-            return
-
-        try:
-            for profile in derived:
-                self.repo.save_derived_strategy(profile)
-        except Exception as exc:
-            self.logger.error("Could not save derived strategies: %s", exc)
-            QMessageBox.critical(self, "Derive strategies", str(exc))
-            return
-        self.current_project = self.repo.get_project(self.current_project.id)
-        self._refresh_targets()
-        QMessageBox.information(
-            self,
-            "Derive strategies",
-            f"Derived {len(derived)} strategy(ies)."
-            + (f" Skipped {len(skipped)} not in catalogue." if skipped else "")
-            + "\n\nUse 'Apply derived budgets' to fill phase budgets.",
-        )
-
-    def apply_derived_budgets(self):
-        if self.current_project is None:
-            return
-        selected = self._selected_target_name()
-        targets = [
-            target
-            for target in self.current_project.targets
-            if (selected is None or target.object_name == selected)
-        ]
-        applicable = []
-        for target in targets:
-            profile = self.repo.get_derived_strategy(target.object_name)
-            if profile is None:
-                continue
-            budgets = default_phase_budgets(profile)
-            if budgets:
-                applicable.append((target, budgets))
-        if not applicable:
-            QMessageBox.information(
-                self,
-                "Apply derived budgets",
-                "No derived strategy with phase budgets was found. "
-                "Run 'Derive strategies' first.",
-            )
-            return
-        answer = QMessageBox.question(
-            self,
-            "Apply derived budgets",
-            f"Apply derived phase budgets to {len(applicable)} target(s)? "
-            "This replaces their current budgets.",
-        )
-        if answer != QMessageBox.Yes:
-            return
-        try:
-            for target, budgets in applicable:
-                self.repo.set_target_phases(target.id, budgets.values())
-        except Exception as exc:
-            QMessageBox.critical(self, "Apply derived budgets", str(exc))
-            return
-        self.current_project = self.repo.get_project(self.current_project.id)
-        self._refresh_targets()
+    def _ensure_profile(self, name: str):
+        """Return a profile, deriving (and storing) one when absent."""
+        profile = self.repo.get_effective_profile(name)
+        if profile is not None:
+            return profile
+        derived = self._derive_for_target(name)
+        if derived is not None:
+            try:
+                self.repo.save_derived_strategy(derived)
+            except Exception as exc:
+                self.logger.error("Could not save derived strategy for %s: %s", name, exc)
+                return None
+        return derived
 
     def expand_region(self):
         if self.current_project is None:
@@ -1357,33 +1386,67 @@ class SessionPlannerScreen(QWidget):
             if (selected is None or target.object_name == selected)
         ]
         applicable = []
+        new_derived = []
+        skipped = []
         for target in targets:
             profile = self.repo.get_effective_profile(target.object_name)
             if profile is None:
-                continue
+                profile = self._derive_for_target(target.object_name)
+                if profile is None:
+                    skipped.append(target.object_name)
+                    continue
+                new_derived.append(profile)
             budgets = default_phase_budgets(profile)
             if budgets:
-                applicable.append((target, budgets))
+                applicable.append((target, budgets, profile))
         if not applicable:
             QMessageBox.information(
                 self,
-                "Apply profile budgets",
-                "No target has a workbook or derived profile with usable phases.",
+                "Use recommended budgets",
+                "No selected target has catalogue characteristics that allow a "
+                "workbook or derived strategy."
+                + ("\n\nNot in catalogue: " + ", ".join(skipped) if skipped else ""),
             )
             return
-        answer = QMessageBox.question(
-            self,
-            "Apply profile budgets",
-            f"Replace budgets for {len(applicable)} target(s) with their current "
-            "workbook/derived profile?",
+
+        preview = "\n".join(
+            f"{target.object_name}: "
+            + ", ".join(
+                f"{phase.phase} {phase.minutes:.0f} min @ {phase.frame_seconds}s"
+                for phase in budgets.values()
+            )
+            + f"  ({profile.origin})"
+            for target, budgets, profile in applicable
         )
-        if answer != QMessageBox.Yes:
+        box = QMessageBox(self)
+        box.setWindowTitle("Use recommended budgets")
+        box.setText(
+            f"Apply recommended budgets to {len(applicable)} target(s)? "
+            "This replaces their current phase budgets."
+        )
+        info = []
+        if new_derived:
+            info.append(
+                f"{len(new_derived)} strategy(ies) will be derived and stored; "
+                "workbook profiles are never changed."
+            )
+        if skipped:
+            info.append("Not in catalogue: " + ", ".join(skipped))
+        if info:
+            box.setInformativeText("\n".join(info))
+        box.setDetailedText(preview)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        if box.exec() != QMessageBox.Yes:
             return
+
         try:
-            for target, budgets in applicable:
+            for profile in new_derived:
+                self.repo.save_derived_strategy(profile)
+            for target, budgets, _ in applicable:
                 self.repo.set_target_phases(target.id, budgets.values())
         except Exception as exc:
-            QMessageBox.critical(self, "Apply profile budgets", str(exc))
+            QMessageBox.critical(self, "Use recommended budgets", str(exc))
             return
         self.current_project = self.repo.get_project(self.current_project.id)
         self._refresh_targets()
@@ -1501,6 +1564,7 @@ class SessionPlannerScreen(QWidget):
             self.forecast_table.selectRow(0)
         else:
             self.forecast_details.clear()
+        self._fit_forecast_columns()
         reasons = [f"{item.target_name}: {item.reason}" for item in forecast.unscheduled]
         if forecast.window is None:
             self.unscheduled_label.setText("No astronomical dark window on this night.")
@@ -1510,12 +1574,6 @@ class SessionPlannerScreen(QWidget):
             self.unscheduled_label.setText(
                 "All project targets have a window at least as long as the minimum."
             )
-
-    @staticmethod
-    def _short_phase(phase: str) -> str:
-        if phase.startswith("NB "):
-            return phase[3:]
-        return phase
 
     def _update_forecast_details(self):
         row = self.forecast_table.currentRow()

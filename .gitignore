@@ -84,6 +84,10 @@ data/image_cache/*.jpg
 data/image_cache/.cache_index.json
 data/image_cache/.cache_index.tmp
 
+# Optional catalogue-enrichment cache (generated at runtime)
+data/enrichment_cache.json
+data/enrichment_cache.json.tmp
+
 # Object preview images (extracted from the spreadsheet at import)
 data/object_images/
 

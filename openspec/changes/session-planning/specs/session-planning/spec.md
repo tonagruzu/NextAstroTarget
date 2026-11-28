@@ -98,11 +98,11 @@ modifying the project, its budgets or its target list.
 ### Requirement: Forecast windows state the observing conditions
 
 Each forecast window SHALL report the target, its actual start and end time, its duration, altitude,
-moon separation and moon index, and the filter phase planned from the target's budget.
+moon separation and moon index, and the booked time for each filter phase.
 
 #### Scenario: Window shows conditions
 - **WHEN** a window is generated for a project target
-- **THEN** it shows the horizon-derived time range, duration, altitude, moon values and planned filter phase
+- **THEN** it shows the horizon-derived time range, duration, altitude, moon values and a separate booked time for Ha/OIII, SII/OIII and UV/IR
 
 #### Scenario: Moon limit excludes a target
 - **WHEN** a target's moon index is worse than the project limit for its whole visibility
@@ -130,6 +130,10 @@ frames are collected, and the remaining time is offered to the other filters.
 
 Projects and their target lists SHALL survive application restarts, be reopened from the project
 list, and remain available after a catalogue re-import.
+
+#### Scenario: Returning from Projects keeps the target list
+- **WHEN** the user opens the Projects screen and then returns to Target Selection
+- **THEN** the active filters, search text, filtered result and Plan marks are unchanged
 
 #### Scenario: Reopen a project
 - **WHEN** a project is reopened in a later run

@@ -13,6 +13,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Equipment compatibility checking
 - Web-based interface
 
+## [2.3.0] - 2026-11-28
+
+### Added
+- Optional, off-by-default **online enrichment** from SIMBAD, NED and HyperLEDA, with a local
+  timestamped cache, bounded timeout and fallback to local catalogue data. Enable it with the
+  **Online enrichment** checkbox on the Projects screen or `enrichment_enabled` in `config.ini`.
+
+### Fixed
+- Returning from Projects to Target Selection now keeps the active filters, search text, filtered
+  result and Plan marks instead of rebuilding the list in its default state.
+
+### Changed
+- Projects screen is more compact: the project details form is shorter, the project list is wider
+  and no longer needs a horizontal scrollbar, and the forecast columns use their full labels.
+- The Night forecast panel is narrower and its **Target** column is capped, so it no longer
+  stretches across the window. The **Target strategy** details now sit outside the forecast panel
+  and fill the free space to its right.
+- The obsolete **Heart** column was removed from the target list and its matching button was retired
+  from the object detail dialog; the **Plan** checkbox is now the single session marker.
+- Consolidated the project-target actions to **Add marked targets**, **Remove**, **Edit budgets**
+  and **Use recommended budgets**. Strategy details, reordering and component expansion are now in
+  the target table's right-click menu.
+- Unified panel names on the Projects screen: **Projects**, **Project details**, **Project
+  targets** and **Night forecast**.
+
 ## [2.2.5] - 2026-11-27
 
 ### Changed

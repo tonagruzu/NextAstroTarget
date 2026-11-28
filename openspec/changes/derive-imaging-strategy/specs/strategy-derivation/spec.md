@@ -79,6 +79,28 @@ value, and the UI SHALL show both the explanation and the confidence.
 - **WHEN** a strategy is derived for an unclassified object
 - **THEN** the target is marked as low confidence rather than presented as certain
 
+### Requirement: Optional catalogue enrichment is opt-in and cached
+
+The application SHALL be able to fill missing object characteristics from public read-only catalogues
+(SIMBAD, NED and HyperLEDA) when the user explicitly enables enrichment. It SHALL cache successful
+lookups locally with a timestamp, use a bounded timeout and fall back to local data on any failure.
+
+#### Scenario: Enrichment is off by default
+- **WHEN** the application is installed or no setting has been changed
+- **THEN** derivation uses on-disk catalogue data and makes no network request
+
+#### Scenario: Enrichment fills only missing fields
+- **WHEN** enrichment is enabled and a service supplies a size or classification that the local row lacks
+- **THEN** the derived strategy uses the supplied value while local values always win where present
+
+#### Scenario: Cached lookup avoids the network
+- **WHEN** the same object is derived again within the cache lifetime
+- **THEN** the stored result is reused without contacting the service
+
+#### Scenario: Network failure still derives
+- **WHEN** a service times out or returns an error
+- **THEN** the strategy is still derived from local data and the failure is logged as a warning
+
 ### Requirement: Curated workbook profiles take precedence
 
 The effective strategy for a target SHALL be the workbook profile when one exists, and only
@@ -94,21 +116,22 @@ otherwise the derived strategy; deriving SHALL NOT overwrite a workbook profile.
 
 ### Requirement: Strategies can be derived in batch for a project
 
-The application SHALL derive strategies for the project targets that have neither a workbook
-profile nor a derived strategy, SHALL report how many were derived, skipped or unclassified, and
-SHALL NOT change project budgets automatically.
+The application SHALL derive missing strategies as part of the recommended-budget action for the
+project targets that have neither a workbook profile nor a derived strategy, SHALL report how many
+were derived, skipped or unclassified in the preview, and SHALL only write strategies and budgets
+after confirmation.
 
 #### Scenario: Batch fills only gaps
-- **WHEN** the user runs "Derive strategies" on a project with mixed coverage
+- **WHEN** the user chooses "Use recommended budgets" on a project with mixed coverage
 - **THEN** only targets without a workbook profile receive a derived strategy
 
 #### Scenario: Existing derived strategies are kept
 - **WHEN** a derived strategy already exists
-- **THEN** it is skipped unless the user explicitly chooses to regenerate
+- **THEN** it is reused unless the user explicitly chooses to regenerate
 
 #### Scenario: Budgets stay manual
-- **WHEN** a strategy is derived for a project target
-- **THEN** the stored phase budgets are unchanged until the user applies or edits them
+- **WHEN** the preview is cancelled
+- **THEN** no derived strategy or phase budget is written
 
 ### Requirement: Derived recommendation can be applied to budgets
 

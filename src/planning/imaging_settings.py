@@ -21,6 +21,7 @@ DEFAULTS = {
     "read_noise_e": "1.5",
     "gain": "100",
     "enrichment_enabled": "false",
+    "enrichment_timeout": "8",
 }
 
 SETTING_KEYS = {key: f"imaging_{key}" for key in DEFAULTS}
@@ -36,6 +37,7 @@ class ImagingSettings:
     read_noise_e: float = 1.5
     gain: int = 100
     enrichment_enabled: bool = False
+    enrichment_timeout: float = 8.0
 
     @classmethod
     def load(
@@ -90,4 +92,5 @@ class ImagingSettings:
             read_noise_e=number("read_noise_e", float, 0.1, 20.0),
             gain=number("gain", int, 0, 1000),
             enrichment_enabled=enrichment,
+            enrichment_timeout=number("enrichment_timeout", float, 1.0, 60.0),
         )

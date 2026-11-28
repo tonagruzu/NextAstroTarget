@@ -24,6 +24,7 @@
 - **🎯 Smart Filtering**: Filter by type, rating, size, transit time, and constellation
 - **📅 Scheduling Projects**: Monthly target collections with per-filter budgets, obstruction-aware night forecasts and a Target Scheduler hand-off worksheet
 - **🧠 Derived strategies**: Starting filter/budget recommendations for targets outside the workbook, including an RGB-only galaxy fallback
+- **🌐 Optional online enrichment**: Off-by-default SIMBAD/NED/HyperLEDA lookup for missing object data, cached locally with fallback to the on-disk catalogue
 - **� Object Details**: Detailed information with sky survey preview images
 - **🌍 Location Aware**: Configurable observatory location with timezone support
 - **📝 Comprehensive Logging**: Detailed application logs for troubleshooting
@@ -191,6 +192,17 @@ Example:
 270 5
 ```
 
+### Optional Online Enrichment
+
+Strategy derivation uses the on-disk catalogue by default. It can optionally fill missing type, size
+and surface brightness from SIMBAD, NED and HyperLEDA:
+
+- Tick **Online enrichment** on the Projects screen, or set `enrichment_enabled = true` under
+  `[Imaging]` in `config/config.ini`.
+- Lookups are read-only, use a bounded timeout and are cached in `data/enrichment_cache.json`.
+- Local catalogue values always win; a failed request logs a warning and derivation still completes
+  from local data.
+
 ### Network Configuration
 - Application may access external APIs for additional data
 - Configure firewall to allow outbound HTTPS connections
@@ -350,7 +362,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 **Made with ❤️ for the astronomy community**
 
 ## Version Information
-- **Version**: 2.2.5
+- **Version**: 2.3.0
 - **Release Date**: November 2026
 - **Minimum Python**: 3.8+
 - **Tested Platforms**: Windows 10, Windows 11
